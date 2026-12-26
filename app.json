@@ -1,0 +1,23 @@
+{
+  "name": "Tablio",
+  "app": {
+    "id": "com.r0227n.tablio",
+    "name": "Tablio"
+  },
+  "packages": [
+    "local/tab-deck"
+  ],
+  "host": {
+    "ios": {
+      "bundleId": "com.r0227n.tablio",
+      "deviceFamily": [
+        "iphone"
+      ],
+      "minimumOS": "17.0"
+    },
+    "android": {
+      "applicationId": "com.r0227n.tablio",
+      "minSdkVersion": 29
+    }
+  }
+}

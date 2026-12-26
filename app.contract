@@ -1,0 +1,358 @@
+use tab-deck from "local/tab-deck"
+
+type SiteItem = {
+  id: string,
+  name: string,
+  url: string,
+}
+
+type DraftValidation = {
+  ok: bool,
+  code: string,
+  name: string,
+  url: string,
+}
+
+fn strAt(items: string[], idx: number) -> string:
+  match items.at(idx) {
+    case some(v) => v,
+    case none => ""
+  }
+
+fn escapeJson(s: string) -> string:
+  s.replaceAll("\\", "\\\\").replaceAll("\"", "\\\"")
+
+fn buildSites(ids: string[], names: string[], urls: string[]) -> SiteItem[]:
+  ids.map((id, i) => SiteItem(id=id, name=strAt(names, i), url=strAt(urls, i)))
+
+fn encodeSitesJson(sites: SiteItem[]) -> string:
+  let parts = sites.map(s => `{"id":"${escapeJson(s.id)}","name":"${escapeJson(s.name)}","url":"${escapeJson(s.url)}"}`)
+  `[${parts.join(",")}]`
+
+fn swapStrings(items: string[], a: number, b: number) -> string[]:
+  let va = strAt(items, a)
+  let vb = strAt(items, b)
+  items.map((v, idx) => idx == a ? vb : idx == b ? va : v)
+
+fn errorLabelForCode(code: string) -> string:
+  code == "E_EMPTY_NAME" ? "タブ名を入力してください" : code == "E_EMPTY_URL" ? "URLを入力してください" : code == "E_UNSAFE_SCHEME" ? "http:// または https:// のURLを入力してください" : code == "E_INVALID_HOST" ? "有効なドメイン名を含むURLを入力してください" : code == "E_MAX_TABS" ? "登録上限（32件）に達しています" : code == "" ? "" : "正しいURL形式で入力してください"
+
+component App:
+  state siteIds: string[32] = ["site-google", "site-livepocket"] persist
+  state siteNames: string[32] = ["Google", "LivePocket"] persist
+  state siteUrls: string[32] = ["https://www.google.com/", "https://livepocket.jp/"] persist
+  state activeId = "site-google" persist
+  state nextSeq = 1 persist
+
+  state sheetOpen = false
+  state editingId = ""
+  state inputName = ""
+  state inputUrl = ""
+  state errorCode = ""
+  state resetArmed = false
+  state navSerial = 0
+  state navAction = "none"
+
+  resource draftCheck = validateSiteDraft(inputName, inputUrl) when sheetOpen as shape DraftValidation else empty()
+
+  derive cappedIds = siteIds.slice(0, 32)
+  derive cappedNames = siteNames.slice(0, 32)
+  derive cappedUrls = siteUrls.slice(0, 32)
+  derive sites = buildSites(cappedIds, cappedNames, cappedUrls)
+  derive resolvedActiveId = cappedIds.includes(activeId) ? activeId : strAt(cappedIds, 0)
+  derive deckJson = encodeSitesJson(sites)
+  derive errorText = errorLabelForCode(errorCode)
+  derive evenTabs = sites.length <= 3
+
+  action switchTab(id: string):
+    if cappedIds.includes(id):
+      activeId = id
+
+  action selectFromSettings(id: string):
+    if cappedIds.includes(id):
+      activeId = id
+      sheetOpen = false
+      resetArmed = false
+
+  action openSettings:
+    editingId = ""
+    inputName = ""
+    inputUrl = ""
+    errorCode = ""
+    resetArmed = false
+    sheetOpen = true
+
+  action closeSettings:
+    sheetOpen = false
+    resetArmed = false
+    errorCode = ""
+
+  action setName(v: string):
+    inputName = v
+    errorCode = ""
+
+  action setUrl(v: string):
+    inputUrl = v
+    errorCode = ""
+
+  action startEdit(id: string):
+    let idx = cappedIds.indexOf(id)
+    if idx >= 0:
+      editingId = id
+      inputName = strAt(cappedNames, idx)
+      inputUrl = strAt(cappedUrls, idx)
+      errorCode = ""
+      resetArmed = false
+
+  action cancelEdit:
+    editingId = ""
+    inputName = ""
+    inputUrl = ""
+    errorCode = ""
+
+  action submitForm:
+    resetArmed = false
+    if !pending(draftCheck) && !failed(draftCheck):
+      if !draftCheck.ok:
+        errorCode = draftCheck.code == "" ? "E_INVALID_URL" : draftCheck.code
+      elif editingId != "":
+        let idx = cappedIds.indexOf(editingId)
+        if idx >= 0:
+          siteNames = cappedNames.map((n, i) => i == idx ? draftCheck.name : n)
+          siteUrls = cappedUrls.map((u, i) => i == idx ? draftCheck.url : u)
+        editingId = ""
+        inputName = ""
+        inputUrl = ""
+        errorCode = ""
+      elif cappedIds.length >= 32:
+        errorCode = "E_MAX_TABS"
+      else:
+        let newId = `site-custom-${nextSeq}`
+        nextSeq = nextSeq + 1
+        siteIds = cappedIds.concat([newId]).slice(0, 32)
+        siteNames = cappedNames.concat([draftCheck.name]).slice(0, 32)
+        siteUrls = cappedUrls.concat([draftCheck.url]).slice(0, 32)
+        activeId = newId
+        editingId = ""
+        inputName = ""
+        inputUrl = ""
+        errorCode = ""
+
+  action moveUp(idx: number):
+    if idx > 0 && idx < cappedIds.length:
+      siteIds = swapStrings(cappedIds, idx, idx - 1).slice(0, 32)
+      siteNames = swapStrings(cappedNames, idx, idx - 1).slice(0, 32)
+      siteUrls = swapStrings(cappedUrls, idx, idx - 1).slice(0, 32)
+
+  action moveDown(idx: number):
+    if idx >= 0 && idx < cappedIds.length - 1:
+      siteIds = swapStrings(cappedIds, idx, idx + 1).slice(0, 32)
+      siteNames = swapStrings(cappedNames, idx, idx + 1).slice(0, 32)
+      siteUrls = swapStrings(cappedUrls, idx, idx + 1).slice(0, 32)
+
+  action deleteSite(id: string):
+    let idx = cappedIds.indexOf(id)
+    if idx >= 0:
+      let nextIds = cappedIds.filter((_, i) => i != idx)
+      let nextNames = cappedNames.filter((_, i) => i != idx)
+      let nextUrls = cappedUrls.filter((_, i) => i != idx)
+      siteIds = nextIds
+      siteNames = nextNames
+      siteUrls = nextUrls
+      if activeId == id:
+        activeId = strAt(nextIds, 0)
+      if editingId == id:
+        editingId = ""
+        inputName = ""
+        inputUrl = ""
+        errorCode = ""
+
+  action handleReset:
+    if !resetArmed:
+      resetArmed = true
+    else:
+      resetArmed = false
+      siteIds = ["site-google", "site-livepocket"]
+      siteNames = ["Google", "LivePocket"]
+      siteUrls = ["https://www.google.com/", "https://livepocket.jp/"]
+      activeId = "site-google"
+      editingId = ""
+      inputName = ""
+      inputUrl = ""
+      errorCode = ""
+
+  action webBack:
+    navSerial = navSerial + 1
+    navAction = "back"
+
+  action webReload:
+    navSerial = navSerial + 1
+    navAction = "reload"
+
+  view:
+    main position="absolute" inset=0 background-color="#ffffff" padding-top="var(--exact-safe-area-inset-top)" padding-bottom="var(--exact-safe-area-inset-bottom)" display="flex" flex-direction="column" overflow="hidden" testId="app-root":
+      column flex=1 min-height=0 position="relative" background-color="#ffffff" overflow="hidden" testId="viewport":
+        if sites.length == 0:
+          column position="absolute" inset=0 align-items="center" justify-content="center" padding=24 gap=16 background-color="#fafafa" testId="empty-state":
+            text "登録されているサイトがありません" font-size=14 color="#737373" testId="empty-text"
+            button press=openSettings padding="10px 20px" border-radius=12 background-color="#171717" testId="empty-add-btn":
+              text "サイトを追加する" font-size=14 font-weight=600 color="#ffffff"
+        else:
+          tab-deck width="100%"
+            height="100%"
+            sitesJson=deckJson
+            activeId=resolvedActiveId
+            covered=(sheetOpen ? "1" : "0")
+            navSerial=`${navSerial}`
+            navAction=navAction
+            testId="tab-deck"
+
+      nav padding="8px 10px" border-top-width=1 border-top-style="solid" border-top-color="#e5e5e5" background-color="#ffffff" display="flex" flex-direction="row" align-items="center" gap=8 aria-label="登録サイトタブ" testId="bottom-bar":
+        scroll flex=1 min-width=0 overflow-x="auto" overflow-y="hidden":
+          row role="tablist" align-items="center" gap=6 width=(evenTabs ? "100%" : "auto") testId="tab-bar":
+            for s in sites key=s.id:
+              button role="tab" aria-selected=(s.id == resolvedActiveId) press=switchTab(s.id) display="flex" flex=(evenTabs ? 1 : 0) min-width=(evenTabs ? 0 : 88) height=44 padding="0px 14px" border-radius=12 background-color=(s.id == resolvedActiveId ? "#171717" : "#f5f5f5") align-items="center" justify-content="center" testId=`tab-${s.id}`:
+                text s.name font-size=14
+                  font-weight=700
+                  color=(s.id == resolvedActiveId ? "#ffffff" : "#525252")
+                  white-space="nowrap"
+                  overflow="hidden"
+                  text-overflow="ellipsis"
+
+        button press=openSettings display="flex" width=44 height=44 border-radius=12 background-color="#f5f5f5" align-items="center" justify-content="center" aria-label="サイト管理" testId="open-settings-btn":
+          text "⚙" font-size=18 color="#525252"
+
+      if sheetOpen:
+        column position="absolute" inset=0 z-index=30 background-color="#00000066" justify-content="flex-end" padding-top="var(--exact-safe-area-inset-top)" testId="settings-backdrop":
+          column width="100%" max-height="88%" background-color="#ffffff" border-top-left-radius=24 border-top-right-radius=24 padding-bottom="var(--exact-safe-area-inset-bottom)" overflow="hidden" testId="settings-sheet":
+            row padding="14px 20px 12px 20px" border-bottom-width=1 border-bottom-style="solid" border-bottom-color="#f5f5f5" align-items="center" justify-content="space-between":
+              text "サイト管理" role="heading"
+                aria-level=2
+                font-size=16
+                font-weight=700
+                color="#171717"
+                testId="settings-title"
+              row align-items="center" gap=6:
+                button press=webBack padding="6px 10px" border-radius=8 background-color="#f5f5f5" aria-label="前のページへ戻る" testId="web-back-btn":
+                  text "← 戻る" font-size=12 font-weight=600 color="#525252"
+                button press=webReload padding="6px 10px" border-radius=8 background-color="#f5f5f5" aria-label="ページを再読み込み" testId="web-reload-btn":
+                  text "↻ 更新" font-size=12 font-weight=600 color="#525252"
+                button press=closeSettings display="flex" width=34 height=34 border-radius=8 background-color="#f5f5f5" align-items="center" justify-content="center" aria-label="閉じる" testId="close-settings-btn":
+                  text "✕" font-size=14 font-weight=700 color="#525252"
+
+            scroll flex=1 min-height=0 overflow-y="auto":
+              column padding="16px 20px 24px 20px" gap=20:
+                column gap=8:
+                  row align-items="center" justify-content="space-between":
+                    text "登録中のタブ" font-size=12 font-weight=600 color="#737373"
+                    text "タップで即座に切替" font-size=11 color="#a3a3a3"
+
+                  if sites.length == 0:
+                    column padding="12px 0px" align-items="center" testId="site-list-empty":
+                      text "サイトがありません" font-size=12 color="#a3a3a3"
+                  else:
+                    column gap=8 testId="site-list":
+                      for s, idx in sites key=s.id:
+                        row padding="6px 8px" border-radius=12 border-width=1 border-style="solid" border-color=(s.id == resolvedActiveId ? "#171717" : "#e5e5e5") background-color=(s.id == resolvedActiveId ? "#fafafa" : "#ffffff") align-items="center" gap=6 testId=`item-${s.id}`:
+                          button press=selectFromSettings(s.id) display="flex" flex=1 min-width=0 padding="6px 8px" border-radius=8 background-color="transparent" align-items="flex-start" text-align="left" aria-label=`${s.name}に切り替え` testId=`select-${s.id}`:
+                            column gap=2 width="100%" align-items="flex-start":
+                              row align-items="center" gap=6 width="100%":
+                                text s.name font-size=14
+                                  font-weight=700
+                                  color="#171717"
+                                  white-space="nowrap"
+                                  overflow="hidden"
+                                  text-overflow="ellipsis"
+                                  testId=`name-${s.id}`
+                                if s.id == resolvedActiveId:
+                                  view padding="2px 6px" border-radius=999 background-color="#171717":
+                                    text "表示中" font-size=10
+                                      font-weight=700
+                                      color="#ffffff"
+                                      testId=`badge-${s.id}`
+                              text s.url font-size=11
+                                color="#a3a3a3"
+                                white-space="nowrap"
+                                overflow="hidden"
+                                text-overflow="ellipsis"
+                                testId=`url-${s.id}`
+
+                          row align-items="center" gap=4:
+                            button press=moveUp(idx) disabled=(idx == 0) display="flex" width=30 height=30 border-radius=8 background-color="#f5f5f5" align-items="center" justify-content="center" aria-label="上へ" testId=`up-${s.id}`:
+                              text "↑" font-size=12 font-weight=700 color="#525252"
+                            button press=moveDown(idx) disabled=(idx == sites.length - 1) display="flex" width=30 height=30 border-radius=8 background-color="#f5f5f5" align-items="center" justify-content="center" aria-label="下へ" testId=`down-${s.id}`:
+                              text "↓" font-size=12 font-weight=700 color="#525252"
+                            button press=startEdit(s.id) display="flex" height=30 padding="0px 8px" border-radius=8 background-color="#f5f5f5" align-items="center" justify-content="center" aria-label="編集" testId=`edit-${s.id}`:
+                              text "編集" font-size=11 font-weight=600 color="#525252"
+                            button press=deleteSite(s.id) display="flex" height=30 padding="0px 8px" border-radius=8 background-color="#fef2f2" align-items="center" justify-content="center" aria-label="削除" testId=`delete-${s.id}`:
+                              text "削除" font-size=11 font-weight=600 color="#dc2626"
+
+                column padding=16 border-radius=16 background-color="#fafafa" border-width=1 border-style="solid" border-color="#e5e5e5" gap=12 testId="site-form":
+                  row align-items="center" justify-content="space-between":
+                    text (editingId == "" ? "サイトを追加" : "サイトを編集") font-size=12
+                      font-weight=700
+                      color="#262626"
+                      testId="form-heading"
+                    if editingId != "":
+                      button press=cancelEdit padding="2px 6px" border-radius=6 background-color="transparent" testId="cancel-edit-btn":
+                        text "キャンセル" font-size=12 font-weight=500 color="#737373"
+
+                  column gap=4:
+                    text "タブ名" font-size=11 font-weight=600 color="#737373"
+                    input value=inputName
+                      input=setName
+                      maxlength=24
+                      placeholder="例: サイトC"
+                      aria-label="タブ名"
+                      padding="9px 12px"
+                      border-radius=12
+                      border-width=1
+                      border-style="solid"
+                      border-color="#e5e5e5"
+                      background-color="#ffffff"
+                      font-size=14
+                      color="#171717"
+                      testId="input-name"
+
+                  column gap=4:
+                    text "URL" font-size=11 font-weight=600 color="#737373"
+                    input value=inputUrl
+                      input=setUrl
+                      inputmode="url"
+                      autocapitalize="none"
+                      placeholder="https://example.com"
+                      aria-label="URL"
+                      padding="9px 12px"
+                      border-radius=12
+                      border-width=1
+                      border-style="solid"
+                      border-color="#e5e5e5"
+                      background-color="#ffffff"
+                      font-size=14
+                      color="#171717"
+                      testId="input-url"
+
+                  if failed(draftCheck):
+                    text "入力の検証に失敗しました" role="status"
+                      font-size=12
+                      font-weight=500
+                      color="-exact-system-red"
+                      testId="draft-check-failed"
+
+                  if errorText != "":
+                    text errorText role="status"
+                      font-size=12
+                      font-weight=500
+                      color="#dc2626"
+                      testId="form-error"
+
+                  button press=submitForm disabled=pending(draftCheck) display="flex" width="100%" height=42 border-radius=12 background-color="#171717" align-items="center" justify-content="center" testId="submit-btn":
+                    text (editingId == "" ? "追加する" : "更新する") font-size=14
+                      font-weight=600
+                      color="#ffffff"
+
+                column align-items="center" padding="4px 0px":
+                  button press=handleReset padding="6px 12px" border-radius=8 background-color="transparent" testId="reset-btn":
+                    text (resetArmed ? "もう一度タップして初期化" : "初期状態に戻す") font-size=12
+                      font-weight=(resetArmed ? 600 : 400)
+                      color=(resetArmed ? "#dc2626" : "#a3a3a3")

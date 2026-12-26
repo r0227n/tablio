@@ -1,0 +1,33 @@
+test "fresh install shows Google and LivePocket tabs":
+  expect state activeId == "site-google"
+  expect tree has "tab-site-google"
+  expect tree has "tab-site-livepocket"
+
+test "selecting a site in settings switches immediately, closes sheet, and persists across reload":
+  tap "open-settings-btn"
+  expect tree has "settings-sheet"
+  tap "select-site-livepocket"
+  expect tree missing "settings-sheet"
+  expect state activeId == "site-livepocket"
+  reload
+  expect state activeId == "site-livepocket"
+
+test "adding a site normalizes URL via app.ts and persists across reload":
+  tap "open-settings-btn"
+  type "input-name" "Example"
+  type "input-url" "example.com"
+  clock settle
+  tap "submit-btn"
+  expect state activeId == "site-custom-1"
+  expect tree has "tab-site-custom-1"
+  reload
+  expect state activeId == "site-custom-1"
+  expect tree has "tab-site-custom-1"
+
+test "unsafe URL scheme is rejected by app.ts validation":
+  tap "open-settings-btn"
+  type "input-name" "Unsafe"
+  type "input-url" "javascript:alert(1)"
+  clock settle
+  tap "submit-btn"
+  expect tree has "form-error"

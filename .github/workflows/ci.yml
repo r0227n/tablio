@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - develop
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Verify workflow dependency lockfile
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh extension install github/gh-actions-lock
+          gh actions-lock --verify
+
+      - name: Setup toolchains with mise
+        uses: jdx/mise-action@v5.7.0
+        with:
+          install_args: rust bun
+
+      - name: Cache Exact CLI and TypeScript tools
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/share/mise/installs/rust/1.100.1/bin/exact
+            ~/.cache/exact/ts-tools
+          key: exact-tools-${{ runner.os }}-v1
+
+      - name: Install Exact CLI and TypeScript tools
+        run: |
+          if ! command -v exact >/dev/null 2>&1 || [ ! -x "${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/bin/exact-ts-build" ]; then
+            git clone --depth 1 --single-branch https://github.com/expo/exact.git ../exact
+          fi
+          if ! command -v exact >/dev/null 2>&1; then
+            (cd ../exact && bun install --frozen-lockfile && cargo install --locked --path cli)
+          fi
+          tools="${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools"
+          root="$tools/esbuild-0.28.2-tsc-7.0.2"
+          if [ ! -x "$tools/bin/exact-ts-build" ]; then
+            mkdir -p "$root"
+            echo '{}' > "$root/package.json"
+            bun add --cwd "$root" --exact "@esbuild/linux-x64@0.28.2" "@typescript/typescript-linux-x64@7.0.2"
+            cp -R "$root/node_modules/@esbuild/linux-x64/bin" "$root/bin"
+            cp -R "$root/node_modules/@typescript/typescript-linux-x64/lib" "$root/lib"
+            (cd ../exact && cargo install --locked --path js/ts-build --root "$tools")
+          fi
+
+      - name: Run Exact checks, tests, and formal verification
+        run: |
+          export PATH="$HOME/.cache/exact/ts-tools/bin:$PATH"
+          exact check ios
+          exact check android
+          exact module inspect ios
+          exact module inspect android
+          exact test
+          exact verify

@@ -1,0 +1,7 @@
+module:
+  view tab-deck:
+    prop sitesJson: string
+    prop activeId: string
+    prop covered: string
+    prop navSerial: string
+    prop navAction: string
